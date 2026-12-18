@@ -72,16 +72,6 @@
 
 static LIST_HEAD(profile_list); /* list of user selectable profiles */
 
-#ifdef dev_dbg
-#undef dev_dbg
-#define dev_dbg dev_err
-#endif
-
-#ifdef dev_info
-#undef dev_info
-#define dev_info dev_err
-#endif
-
 static int tfa98xx_kmsg_regs = 0;
 static int tfa98xx_ftrace_regs = 0;
 
@@ -2428,7 +2418,7 @@ static void tfa98xx_container_loaded(const struct firmware *cont, void *context)
 
 
 	tfa98xx->dsp_fw_state = TFA98XX_DSP_FW_OK;
-	pr_err("Firmware init complete\n");
+	dev_dbg(tfa98xx->dev, "firmware init complete\n");
 
 	if (no_start != 0)
 		return;
@@ -2464,32 +2454,23 @@ static int tfa98xx_load_container(struct tfa98xx *tfa98xx)
 	tfa98xx->dsp_fw_state = TFA98XX_DSP_FW_FAIL;
 
 	
-    ret = request_firmware(&fw,fw_name,tfa98xx->dev);
-	if(ret < 0)
-	{
-		pr_err("Failed to read %s\n", fw_name);
+	ret = request_firmware(&fw, fw_name, tfa98xx->dev);
+	if (ret < 0) {
+		dev_err(tfa98xx->dev, "failed to read %s: %d\n", fw_name, ret);
 		return ret;
 	}
-	
-	pr_err("loaded %s - size: %zu\n", fw_name,
-     fw ? fw->size : 0);
-	 
+
+	dev_dbg(tfa98xx->dev, "loaded %s (%zu bytes)\n", fw_name, fw->size);
+
 	container = kzalloc(fw->size, GFP_KERNEL);
-    if (!container) {
-    release_firmware(fw);
-    pr_err("Error allocating memory\n");
-    return -ENOMEM;
-    }
-    container_size = fw->size;
+	if (!container) {
+		release_firmware(fw);
+		dev_err(tfa98xx->dev, "failed to allocate container memory\n");
+		return -ENOMEM;
+	}
+	container_size = fw->size;
 	memcpy(container, fw->data, container_size);
-    release_firmware(fw);
-   
-	pr_err("%.2s%.2s\n", container->version, container->subversion);
-	pr_err("%.8s\n", container->customer);
-	pr_err("%.8s\n", container->application);
-	pr_err("%.8s\n", container->type);
-	pr_err("%d ndev\n", container->ndev);
-	pr_err("%d nprof\n", container->nprof);
+	release_firmware(fw);
 
 	tfa_err = tfa_load_cnt(container, container_size);
 	if (tfa_err != tfa_error_ok) {
@@ -2533,7 +2514,7 @@ static int tfa98xx_load_container(struct tfa98xx *tfa98xx)
 
 
 	tfa98xx->dsp_fw_state = TFA98XX_DSP_FW_OK;
-	pr_err("Firmware init complete\n");
+	dev_dbg(tfa98xx->dev, "firmware init complete\n");
 
 	if (no_start != 0)
 		return no_start;
@@ -2635,12 +2616,15 @@ static void tfa98xx_dsp_init(struct tfa98xx *tfa98xx)
 	bool reschedule = false;
 
 	if (tfa98xx->dsp_fw_state != TFA98XX_DSP_FW_OK) {
-		pr_err("Skipping tfa_start (no FW: %d)\n", tfa98xx->dsp_fw_state);
+		dev_dbg(&tfa98xx->i2c->dev,
+			"skipping tfa_start (no FW: %d)\n",
+			tfa98xx->dsp_fw_state);
 		return;
 	}
 
-	if(tfa98xx->dsp_init == TFA98XX_DSP_INIT_DONE) {
-		pr_err("Stream already started, skipping DSP power-on\n");
+	if (tfa98xx->dsp_init == TFA98XX_DSP_INIT_DONE) {
+		dev_dbg(&tfa98xx->i2c->dev,
+			"stream already started, skipping DSP power-on\n");
 		return;
 	}
 
@@ -2728,8 +2712,6 @@ static void tfa98xx_interrupt(struct work_struct *work)
 
 	u32 out1, out2, out3;
 
-	pr_info("\n");
-
 	regmap_read(tfa98xx->regmap, base_addr_ist + 0, &out1);
 	regmap_read(tfa98xx->regmap, base_addr_ist + 1, &out2);
 	regmap_read(tfa98xx->regmap, base_addr_ist + 2, &out3);
@@ -2751,11 +2733,11 @@ static void tfa98xx_interrupt(struct work_struct *work)
 			int manwait1 = TFA_GET_BF(tfa98xx->handle, MANWAIT1);
 
 			if (manwait1 > 0) {
-				pr_info("entering wait for source state\n");
+				dev_dbg(&tfa98xx->i2c->dev,
+					"entering wait for source state\n");
 				tfa98xx->count_wait_for_source_state++;
-				
+
 				/* set AMPC and AMPE to make sure the amp is enabled */
-				pr_info("setting AMPC and AMPE to 1 (default) \n");	
 				TFA_SET_BF(tfa98xx->handle, AMPC, 1);
 				TFA_SET_BF(tfa98xx->handle, AMPE, 1);
 
@@ -2763,8 +2745,9 @@ static void tfa98xx_interrupt(struct work_struct *work)
 				TFA_SET_BF(tfa98xx->handle, MANSCONF, 1);
 			} else {
 				/* Now we can switch profile with internal clock it is not required to call tfa_start */
-				 
-				pr_info("leaving wait for source state\n");
+
+				dev_dbg(&tfa98xx->i2c->dev,
+					"leaving wait for source state\n");
 
 				TFA_SET_BF(tfa98xx->handle, MANSCONF, 0);
 			}
@@ -3121,8 +3104,6 @@ static void tfa98xx_irq_tfa2(struct tfa98xx *tfa98xx)
 	u32 en1, en2, en3;
 	u32 out1 = 0, out2 = 0, out3 = 0;
 
-	pr_info("\n");
-
 	regmap_read(tfa98xx->regmap, base_addr_inten + 0, &en1);
 	regmap_read(tfa98xx->regmap, base_addr_inten + 1, &en2);
 	regmap_read(tfa98xx->regmap, base_addr_inten + 2, &en3);
@@ -3131,9 +3112,9 @@ static void tfa98xx_irq_tfa2(struct tfa98xx *tfa98xx)
 	regmap_read(tfa98xx->regmap, base_addr_ist + 1, &out2);
 	regmap_read(tfa98xx->regmap, base_addr_ist + 2, &out3);
 
-	pr_info("interrupt1: 0x%.4x (enabled: 0x%.4x)\n", out1, en1);
-	pr_info("interrupt2: 0x%.4x (enabled: 0x%.4x)\n", out2, en2);
-	pr_info("interrupt3: 0x%.4x (enabled: 0x%.4x)\n", out3, en3);
+	dev_dbg(&tfa98xx->i2c->dev,
+		"interrupt status: 0x%.4x/0x%.4x/0x%.4x (enabled: 0x%.4x/0x%.4x/0x%.4x)\n",
+		out1, out2, out3, en1, en2, en3);
 
 	out1 &= en1;
 	out2 &= en2;
@@ -3329,8 +3310,6 @@ static int tfa98xx_i2c_probe(struct i2c_client *i2c,
 	unsigned int reg;
 	int ret;
 
-	pr_info("%s\n", __func__);
-
 	if (!i2c_check_functionality(i2c->adapter, I2C_FUNC_I2C)) {
 		dev_err(&i2c->dev, "check_functionality failed\n");
 		return -EIO;
@@ -3397,32 +3376,33 @@ static int tfa98xx_i2c_probe(struct i2c_client *i2c,
 		}
 		switch (reg & 0xff) {
 		case 0x88: /* tfa9888 */
-			pr_info("TFA9888 detected\n");
+			dev_info(&i2c->dev, "TFA9888 detected\n");
 			tfa98xx->flags |= TFA98XX_FLAG_STEREO_DEVICE;
 			tfa98xx->flags |= TFA98XX_FLAG_MULTI_MIC_INPUTS;
 			break;
 		case 0x80: /* tfa9890 */
 		case 0x81: /* tfa9890 */
-			pr_info("TFA9890 detected\n");
+			dev_info(&i2c->dev, "TFA9890 detected\n");
 			tfa98xx->flags |= TFA98XX_FLAG_DSP_START_ON_MUTE;
 			tfa98xx->flags |= TFA98XX_FLAG_SKIP_INTERRUPTS;
 			tfa98xx->flags |= TFA98XX_FLAG_TFA9890_FAM_DEV;
 			break;
 		case 0x92: /* tfa9891 */
-			pr_info("TFA9891 detected\n");
+			dev_info(&i2c->dev, "TFA9891 detected\n");
 			tfa98xx->flags |= TFA98XX_FLAG_DSP_START_ON_MUTE;
 			tfa98xx->flags |= TFA98XX_FLAG_SAAM_AVAILABLE;
 			tfa98xx->flags |= TFA98XX_FLAG_TAPDET_AVAILABLE;
 			tfa98xx->flags |= TFA98XX_FLAG_TFA9890_FAM_DEV;
 			break;
 		case 0x97:
-			pr_info("TFA9897 detected\n");
+			dev_info(&i2c->dev, "TFA9897 detected\n");
 			tfa98xx->flags |= TFA98XX_FLAG_DSP_START_ON_MUTE;
-	    tfa98xx->flags |= TFA98XX_FLAG_SKIP_INTERRUPTS;
+			tfa98xx->flags |= TFA98XX_FLAG_SKIP_INTERRUPTS;
 			tfa98xx->flags |= TFA98XX_FLAG_TFA9897_FAM_DEV;
 			break;
 		default:
-			pr_info("Unsupported device revision (0x%x)\n", reg & 0xff);
+			dev_err(&i2c->dev, "Unsupported device revision (0x%x)\n",
+				reg & 0xff);
 			return -EINVAL;
 		}
 	}
@@ -3469,16 +3449,15 @@ static int tfa98xx_i2c_probe(struct i2c_client *i2c,
 		}
 		tfa98xx_interrupt_setup(tfa98xx);
 	} else {
-		dev_info(&i2c->dev, "Skipping IRQ registration\n");
+		dev_dbg(&i2c->dev, "Skipping IRQ registration\n");
 		/* disable feature support if gpio was invalid */
 		tfa98xx->flags |= TFA98XX_FLAG_SKIP_INTERRUPTS;
 	}
 
-	pr_err("%s request bob power\n", __func__);
-	bob_power = NULL;
 	bob_power = regulator_get(&i2c->dev, "bob_power");
 	if (IS_ERR(bob_power))
-		pr_err("%s request bob power error!\n", __func__);
+		dev_err(&i2c->dev, "failed to get bob power regulator: %ld\n",
+			PTR_ERR(bob_power));
 
 
 #ifdef CONFIG_DEBUG_FS
@@ -3487,23 +3466,19 @@ static int tfa98xx_i2c_probe(struct i2c_client *i2c,
 	/* Register the sysfs files for climax backdoor access */
 	ret = device_create_bin_file(&i2c->dev, &dev_attr_rw);
 	if (ret)
-		dev_info(&i2c->dev, "error creating sysfs files\n");
+		dev_err(&i2c->dev, "failed to create rw sysfs file: %d\n", ret);
 	ret = device_create_bin_file(&i2c->dev, &dev_attr_reg);
 	if (ret)
-		dev_info(&i2c->dev, "error creating sysfs files\n");
+		dev_err(&i2c->dev, "failed to create reg sysfs file: %d\n", ret);
 
-	pr_info("%s Probe completed successfully!\n", __func__);
-
-    ret = sysfs_create_file(&i2c->dev.kobj, &tfa98xx_state_attr.attr);
-    if(ret < 0)
-    {
-	pr_err("%s sysfs_create_file tfa98xx_state_attr err.",__func__);
-    }
-	ret = sysfs_create_file(&i2c->dev.kobj, &tfa98xx_Log_state_attr.attr);
-    if(ret < 0)
-    {
-	pr_err("%s sysfs_create_file tfa98xx_Log_state_attr err.",__func__);
-    }
+	ret = sysfs_create_file(&i2c->dev.kobj, &tfa98xx_state_attr.attr);
+	if (ret < 0)
+		dev_err(&i2c->dev, "failed to create state sysfs file: %d\n", ret);
+	ret = sysfs_create_file(&i2c->dev.kobj,
+				&tfa98xx_Log_state_attr.attr);
+	if (ret < 0)
+		dev_err(&i2c->dev, "failed to create log state sysfs file: %d\n",
+			ret);
 
 	return 0;
 
@@ -3516,8 +3491,6 @@ err:
 static int tfa98xx_i2c_remove(struct i2c_client *i2c)
 {
 	struct tfa98xx *tfa98xx = i2c_get_clientdata(i2c);
-
-	pr_err("\n");
 
 	cancel_delayed_work_sync(&tfa98xx->interrupt_work);
 	cancel_delayed_work_sync(&tfa98xx->init_work);

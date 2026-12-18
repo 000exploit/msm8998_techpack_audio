@@ -4418,7 +4418,7 @@ static int msm_audrx_init(struct snd_soc_pcm_runtime *rtd)
 						    138, 139, 140, 141, 142,
 						    143};
 
-	pr_info("%s: dev_name%s\n", __func__, dev_name(cpu_dai->dev));
+	pr_debug("%s: dev_name %s\n", __func__, dev_name(cpu_dai->dev));
 
 	rtd->pmdown_time = 0;
 
@@ -9053,7 +9053,6 @@ static int msm_asoc_machine_probe(struct platform_device *pdev)
 	
 	op_project_17801 = of_property_read_bool(card->dev->of_node,
 						 "op,project_17801");
-	dev_info(&pdev->dev, "project 17801: %d\n", op_project_17801);
 
 	ret = snd_soc_of_parse_card_name(card, "qcom,model");
 	if (ret) {
