@@ -3276,8 +3276,11 @@ static int msm_asoc_cpe_lsm_probe(struct snd_soc_component *component)
 	wcd_cpe_get_afe_ops(&cpe_priv->afe_ops);
 
 	snd_soc_component_set_drvdata(component, cpe_priv);
-	kcontrol = &msm_cpe_kcontrols[0];
-	snd_ctl_add(card->snd_card, snd_ctl_new1(kcontrol, cpe_priv));
+	/* cpe and cpe3 both probe a component; expose the control once per card */
+	if (port_id == 1) {
+		kcontrol = &msm_cpe_kcontrols[0];
+		snd_ctl_add(card->snd_card, snd_ctl_new1(kcontrol, cpe_priv));
+	}
 	return 0;
 }
 

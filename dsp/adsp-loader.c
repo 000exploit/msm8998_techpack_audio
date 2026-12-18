@@ -51,13 +51,17 @@ static struct attribute *attrs[] = {
 	NULL,
 };
 
+#define ADSP_AUTO_BOOT_DELAY_MS	2000
+#define ADSP_AUTO_BOOT_RETRIES	30
+
 static struct work_struct adsp_ldr_work;
+static struct delayed_work adsp_auto_boot_work;
+static int adsp_auto_boot_retry;
 static struct platform_device *adsp_private;
 static void adsp_loader_unload(struct platform_device *pdev);
 
-static void adsp_load_fw(struct work_struct *adsp_ldr_work)
+static int adsp_load_fw(struct platform_device *pdev)
 {
-	struct platform_device *pdev = adsp_private;
 	struct adsp_loader_private *priv = NULL;
 	const char *adsp_dt = "qcom,adsp-state";
 	int rc = 0;
@@ -65,8 +69,8 @@ static void adsp_load_fw(struct work_struct *adsp_ldr_work)
 	const char *img_name;
 
 	if (!pdev) {
-		dev_err(&pdev->dev, "%s: Platform device null\n", __func__);
-		goto fail;
+		pr_err("%s: Platform device null\n", __func__);
+		return -ENODEV;
 	}
 
 	if (!pdev->dev.of_node) {
@@ -101,14 +105,15 @@ static void adsp_load_fw(struct work_struct *adsp_ldr_work)
 			if (!priv) {
 				dev_err(&pdev->dev,
 				" %s: Private data get failed\n", __func__);
-				goto fail;
+				return -ENODEV;
 			}
 
 			priv->pil_h = subsystem_get("modem");
 			if (IS_ERR(priv->pil_h)) {
+				priv->pil_h = NULL;
 				dev_err(&pdev->dev, "%s: pil get failed,\n",
 					__func__);
-				goto fail;
+				return -ENODEV;
 			}
 
 			/* Set the state of the ADSP in APR driver */
@@ -119,7 +124,7 @@ static void adsp_load_fw(struct work_struct *adsp_ldr_work)
 		}
 
 		dev_dbg(&pdev->dev, "%s: Q6/MDSP image is loaded\n", __func__);
-		return;
+		return 0;
 	}
 
 load_adsp:
@@ -130,7 +135,7 @@ load_adsp:
 			if (!priv) {
 				dev_err(&pdev->dev,
 				" %s: Private data get failed\n", __func__);
-				goto fail;
+				return -ENODEV;
 			}
 			if (!priv->adsp_fw_name) {
 				dev_dbg(&pdev->dev, "%s: Load default ADSP\n",
@@ -143,9 +148,10 @@ load_adsp:
 			}
 
 			if (IS_ERR(priv->pil_h)) {
+				priv->pil_h = NULL;
 				dev_err(&pdev->dev, "%s: pil get failed,\n",
 					__func__);
-				goto fail;
+				return -ENODEV;
 			}
 		} else if (adsp_state == APR_SUBSYS_LOADED) {
 			dev_dbg(&pdev->dev,
@@ -153,10 +159,37 @@ load_adsp:
 		}
 
 		dev_dbg(&pdev->dev, "%s: Q6/ADSP image is loaded\n", __func__);
-		return;
+		return 0;
 	}
 fail:
 	dev_err(&pdev->dev, "%s: Q6 image loading failed\n", __func__);
+	return -EIO;
+}
+
+static void adsp_load_fw_work(struct work_struct *work)
+{
+	adsp_load_fw(adsp_private);
+}
+
+static void adsp_auto_boot(struct work_struct *work)
+{
+	struct platform_device *pdev = adsp_private;
+	struct adsp_loader_private *priv;
+	int rc;
+
+	if (!pdev)
+		return;
+	priv = platform_get_drvdata(pdev);
+	if (!priv || priv->pil_h)
+		return;
+
+	rc = adsp_load_fw(pdev);
+	if (rc && adsp_auto_boot_retry++ < ADSP_AUTO_BOOT_RETRIES) {
+		dev_dbg(&pdev->dev, "%s: retry %d after ADSP load error %d\n",
+			__func__, adsp_auto_boot_retry, rc);
+		schedule_delayed_work(&adsp_auto_boot_work,
+			msecs_to_jiffies(ADSP_AUTO_BOOT_DELAY_MS));
+	}
 }
 
 static void adsp_loader_do(struct platform_device *pdev)
@@ -305,6 +338,8 @@ static int adsp_loader_remove(struct platform_device *pdev)
 
 	if (!priv)
 		return 0;
+
+	cancel_delayed_work_sync(&adsp_auto_boot_work);
 
 	if (priv->pil_h) {
 		subsystem_put(priv->pil_h);
@@ -456,7 +491,13 @@ static int adsp_loader_probe(struct platform_device *pdev)
 		}
 	}
 wqueue:
-	INIT_WORK(&adsp_ldr_work, adsp_load_fw);
+	INIT_WORK(&adsp_ldr_work, adsp_load_fw_work);
+	INIT_DELAYED_WORK(&adsp_auto_boot_work, adsp_auto_boot);
+	if (of_property_read_bool(pdev->dev.of_node, "qcom,auto-boot")) {
+		adsp_auto_boot_retry = 0;
+		schedule_delayed_work(&adsp_auto_boot_work,
+			msecs_to_jiffies(ADSP_AUTO_BOOT_DELAY_MS));
+	}
 	if (adsp_fw_bit_values)
 		devm_kfree(&pdev->dev, adsp_fw_bit_values);
 	if (adsp_fw_name_array)
