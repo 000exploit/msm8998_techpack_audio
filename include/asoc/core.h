@@ -274,6 +274,7 @@ struct wcd9xxx_codec_dai_data {
 	unsigned long ch_mask;
 	wait_queue_head_t dai_wait;
 	bool bus_down_in_recovery;
+	bool slim_cfg_pending;
 };
 
 #define WCD9XXX_CH(xport, xshift) \

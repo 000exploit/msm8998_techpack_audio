@@ -8644,6 +8644,14 @@ int afe_close(int port_id)
 	ret = afe_apr_send_pkt(&stop, &this_afe.wait[index]);
 	if (ret)
 		pr_err("%s: AFE close failed %d\n", __func__, ret);
+	else if (port_id >= AFE_PORT_ID_SLIMBUS_RANGE_START &&
+		 port_id <= AFE_PORT_ID_SLIMBUS_RANGE_END)
+		/*
+		 * The DSP acknowledges DEVICE_STOP before the SLIMbus port is
+		 * fully torn down; an immediate DEVICE_START returns
+		 * ADSP_EFAILED. Give it time to quiesce before reopening.
+		 */
+		msleep(50);
 
 fail_cmd:
 	if ((q6core_get_avcs_api_version_per_service(

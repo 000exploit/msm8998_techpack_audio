@@ -3041,6 +3041,20 @@ static int tasha_codec_enable_slimrx(struct snd_soc_dapm_widget *w,
 	switch (event) {
 	case SND_SOC_DAPM_POST_PMU:
 		dai->bus_down_in_recovery = false;
+		/*
+		 * DAPM can power up the AIF widget from a mixer route before
+		 * hw_params() has supplied the sample rate. Defer the SLIMbus
+		 * channel setup until hw_params() instead of configuring with
+		 * rate 0.
+		 */
+		if (!dai->rate || !dai->bit_width) {
+			pr_debug("%s: %s deferred (rate=%u bw=%u)\n",
+				 __func__, w->name, dai->rate,
+				 dai->bit_width);
+			dai->slim_cfg_pending = true;
+			break;
+		}
+		dai->slim_cfg_pending = false;
 		tasha_codec_enable_int_port(dai, component);
 		(void) tasha_codec_enable_slim_chmask(dai, true);
 		ret = wcd9xxx_cfg_slim_sch_rx(core, &dai->wcd9xxx_ch_list,
@@ -3051,6 +3065,10 @@ static int tasha_codec_enable_slimrx(struct snd_soc_dapm_widget *w,
 		tasha_codec_vote_max_bw(component, true);
 		break;
 	case SND_SOC_DAPM_POST_PMD:
+		if (dai->slim_cfg_pending) {
+			dai->slim_cfg_pending = false;
+			break;
+		}
 		ret = wcd9xxx_disconnect_port(core, &dai->wcd9xxx_ch_list,
 					      dai->grph);
 		dev_dbg(component->dev, "%s: Disconnect RX port, ret = %d\n",
@@ -3245,6 +3263,11 @@ static int __tasha_codec_enable_slimtx(struct snd_soc_component *component,
 	switch (event) {
 	case SND_SOC_DAPM_POST_PMU:
 		dai->bus_down_in_recovery = false;
+		if (!dai->rate || !dai->bit_width) {
+			dai->slim_cfg_pending = true;
+			break;
+		}
+		dai->slim_cfg_pending = false;
 		tasha_codec_enable_int_port(dai, component);
 		(void) tasha_codec_enable_slim_chmask(dai, true);
 		ret = wcd9xxx_cfg_slim_sch_tx(core, &dai->wcd9xxx_ch_list,
@@ -3252,6 +3275,10 @@ static int __tasha_codec_enable_slimtx(struct snd_soc_component *component,
 					      &dai->grph);
 		break;
 	case SND_SOC_DAPM_POST_PMD:
+		if (dai->slim_cfg_pending) {
+			dai->slim_cfg_pending = false;
+			break;
+		}
 		ret = wcd9xxx_close_slim_sch_tx(core, &dai->wcd9xxx_ch_list,
 						dai->grph);
 		if (!dai->bus_down_in_recovery)
@@ -11896,6 +11923,30 @@ static int tasha_hw_params(struct snd_pcm_substream *substream,
 			return -EINVAL;
 		}
 		tasha->dai[dai->id].rate = params_rate(params);
+		if (tasha->dai[dai->id].slim_cfg_pending) {
+			struct wcd9xxx *core =
+				dev_get_drvdata(component->dev->parent);
+
+			pr_debug("%s: configuring deferred slim rx rate=%u bw=%u\n",
+				 __func__, tasha->dai[dai->id].rate,
+				 tasha->dai[dai->id].bit_width);
+			tasha->dai[dai->id].slim_cfg_pending = false;
+			tasha_codec_enable_int_port(&tasha->dai[dai->id],
+						    component);
+			(void) tasha_codec_enable_slim_chmask(
+					&tasha->dai[dai->id], true);
+			ret = wcd9xxx_cfg_slim_sch_rx(core,
+					&tasha->dai[dai->id].wcd9xxx_ch_list,
+					tasha->dai[dai->id].rate,
+					tasha->dai[dai->id].bit_width,
+					&tasha->dai[dai->id].grph);
+			if (ret) {
+				dev_err(tasha->dev,
+					"%s: slim rx cfg failed: %d\n",
+					__func__, ret);
+				return ret;
+			}
+		}
 		if (tasha->intf_type == WCD9XXX_INTERFACE_TYPE_I2C) {
 			switch (params_rate(params)) {
 			case 8000:
@@ -12021,6 +12072,26 @@ static int tasha_hw_params(struct snd_pcm_substream *substream,
 	};
 	if (dai->id == AIF4_VIFEED)
 		tasha->dai[dai->id].bit_width = 32;
+
+	if (tasha->dai[dai->id].slim_cfg_pending) {
+		struct wcd9xxx *core =
+			dev_get_drvdata(component->dev->parent);
+
+		tasha->dai[dai->id].slim_cfg_pending = false;
+		tasha_codec_enable_int_port(&tasha->dai[dai->id], component);
+		(void) tasha_codec_enable_slim_chmask(&tasha->dai[dai->id],
+						      true);
+		ret = wcd9xxx_cfg_slim_sch_tx(core,
+				&tasha->dai[dai->id].wcd9xxx_ch_list,
+				tasha->dai[dai->id].rate,
+				tasha->dai[dai->id].bit_width,
+				&tasha->dai[dai->id].grph);
+		if (ret) {
+			dev_err(tasha->dev, "%s: slim tx cfg failed: %d\n",
+				__func__, ret);
+			return ret;
+		}
+	}
 
 	return 0;
 }

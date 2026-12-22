@@ -211,6 +211,12 @@ int wcd9xxx_cfg_slim_sch_rx(struct wcd9xxx *wcd9xxx,
 	struct wcd9xxx_ch *rx;
 	int size = ARRAY_SIZE(ch_h);
 
+	if (!rate || !bit_width) {
+		pr_err("%s: invalid rate %u or bit_width %u\n",
+		       __func__, rate, bit_width);
+		return -EINVAL;
+	}
+
 	/* Configure slave interface device */
 
 	list_for_each_entry(rx, wcd9xxx_ch_list, list) {
@@ -331,6 +337,12 @@ int wcd9xxx_cfg_slim_sch_tx(struct wcd9xxx *wcd9xxx,
 	int size = ARRAY_SIZE(ch_h);
 
 	struct slim_ch prop;
+
+	if (!rate || !bit_width) {
+		pr_err("%s: invalid rate %u or bit_width %u\n",
+		       __func__, rate, bit_width);
+		return -EINVAL;
+	}
 
 	list_for_each_entry(tx, wcd9xxx_ch_list, list) {
 		payload |= 1 << tx->shift;
